@@ -420,6 +420,23 @@ class RenewalBot:
         """检查是否登录成功"""
         return any(indicator in response_text for indicator in LOGIN_SUCCESS_INDICATORS)
 
+    def _log_login_response(self, label: str, response) -> None:
+        """诊断日志：只记录状态码、长度和各提示是否出现，不记录任何凭据值。"""
+        text = response.text or ""
+        snippet = re.sub(r"<[^>]+>", " ", text)
+        snippet = re.sub(r"\s+", " ", snippet).strip()[:300]
+        for secret in (EUSERV_PASSWORD, EUSERV_2FA):
+            if secret:
+                snippet = snippet.replace(secret, "***")
+        self.log(
+            f"[登录诊断] {label}: HTTP {response.status_code}, "
+            f"响应长度 {len(text)}, "
+            f"含验证码提示={CAPTCHA_PROMPT in text}, "
+            f"含2FA提示={TWO_FA_PROMPT in text}, "
+            f"含登录成功标志={self._is_login_success(text)}, "
+            f"页面摘要={snippet}"
+        )
+
     # ==================== 登录流程 ====================
 
     def _refresh_session(self) -> None:
@@ -450,6 +467,13 @@ class RenewalBot:
         adapter = HTTPAdapter(max_retries=retry_strategy)
         self.session.mount("https://", adapter)
 
+        self.log(
+            "[登录诊断] 开始登录: "
+            f"用户名已设置={bool(EUSERV_USERNAME)}, "
+            f"密码已设置={bool(EUSERV_PASSWORD)}, "
+            f"2FA已设置={bool(EUSERV_2FA)}, "
+            f"TrueCaptcha已设置={bool(CAPTCHA_USERID and CAPTCHA_APIKEY)}"
+        )
         for attempt in range(LOGIN_MAX_RETRY_COUNT):
             self.current_login_attempt = attempt + 1
             if attempt > 0:
@@ -460,7 +484,7 @@ class RenewalBot:
                 if self._attempt_login(headers):
                     return
             except (requests.RequestException, ValueError) as e:
-                self.log(f"登录尝试失败: {e}")
+                self.log(f"登录尝试失败: {type(e).__name__}: {e}")
 
         raise LoginError("登录失败次数过多，退出脚本。")
 
@@ -471,6 +495,10 @@ class RenewalBot:
         )
         sess_res.raise_for_status()
         sess_id = sess_res.cookies.get("PHPSESSID")
+        self.log(
+            f"[登录诊断] 初始 GET: HTTP {sess_res.status_code}, "
+            f"PHPSESSID已获取={bool(sess_id)}"
+        )
         if not sess_id:
             raise ValueError("无法从初始响应的Cookie中找到PHPSESSID")
 
@@ -499,6 +527,7 @@ class RenewalBot:
             timeout=HTTP_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
+        self._log_login_response("提交账号密码后", response)
 
         if self._is_login_success(response.text):
             self.log("登录成功")
@@ -506,20 +535,25 @@ class RenewalBot:
 
         # 处理验证码
         if CAPTCHA_PROMPT in response.text:
+            self.log("[登录诊断] 检测到验证码提示，进入验证码处理")
             response = self._handle_captcha(EUSERV_BASE_URL, EUSERV_CAPTCHA_URL, headers)
             if response is None:
                 return False
+            self._log_login_response("验证码处理后", response)
 
         # 处理2FA
         if TWO_FA_PROMPT in response.text:
+            self.log("[登录诊断] 检测到2FA提示，进入2FA处理")
             response = self._handle_2fa(response.text)
             if response is None:
                 return False
+            self._log_login_response("2FA处理后", response)
 
         if self._is_login_success(response.text):
             self.log("登录成功")
             return True
 
+        self._log_login_response("最终检查", response)
         self.log("登录失败，所有验证尝试后仍未成功。")
         return False
 
