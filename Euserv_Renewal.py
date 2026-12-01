@@ -231,15 +231,34 @@ class RenewalBot:
         msg["Subject"] = subject
         msg["From"] = sender
         msg["To"] = recipient
-        try:
-            server = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=HTTP_TIMEOUT_SECONDS)
-            server.starttls()
-            server.login(EMAIL_USERNAME, EMAIL_PASSWORD)
-            server.sendmail(EMAIL_USERNAME, [recipient], msg.as_string())
-            server.quit()
-            self.log("状态通知邮件已成功发送！", LogLevel.CELEBRATION)
-        except smtplib.SMTPException as e:
-            self.log(f"发送邮件失败: {e}", LogLevel.ERROR)
+        # [邮件诊断] SMTP 服务器与端口不含凭据，可安全记录；重试 3 次便于区分临时断连与持续故障
+        self.log(f"[邮件诊断] SMTP 服务器: {SMTP_HOST}:{SMTP_PORT}, 接收方已设置={bool(recipient)}")
+        for email_attempt in range(1, 4):
+            stage = "连接"
+            try:
+                server = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=HTTP_TIMEOUT_SECONDS)
+                self.log(f"[邮件诊断] 第 {email_attempt}/3 次: 已连接 {SMTP_HOST}:{SMTP_PORT}")
+                stage = "STARTTLS"
+                server.starttls()
+                self.log(f"[邮件诊断] 第 {email_attempt}/3 次: STARTTLS 成功")
+                stage = "登录"
+                server.login(EMAIL_USERNAME, EMAIL_PASSWORD)
+                self.log(f"[邮件诊断] 第 {email_attempt}/3 次: SMTP 登录成功")
+                stage = "发送"
+                server.sendmail(EMAIL_USERNAME, [recipient], msg.as_string())
+                server.quit()
+                self.log("状态通知邮件已成功发送！", LogLevel.CELEBRATION)
+                return
+            except (smtplib.SMTPException, OSError) as e:
+                self.log(
+                    f"[邮件诊断] 第 {email_attempt}/3 次在 {stage} 阶段失败: "
+                    f"{type(e).__name__}: {e}",
+                    LogLevel.ERROR,
+                )
+                if email_attempt < 3:
+                    self.log("[邮件诊断] 10 秒后重试发送邮件...")
+                    time.sleep(10)
+        self.log("发送邮件失败: 3 次尝试均失败", LogLevel.ERROR)
 
     # ==================== OCR 相关 ====================
 
