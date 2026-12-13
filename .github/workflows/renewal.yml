@@ -28,6 +28,13 @@ jobs:
           source venv/bin/activate
           python -m pip install --upgrade pip
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+      - name: Prepare CA bundle (incomplete chain fix)
+        run: |
+          source venv/bin/activate
+          python make_ca_bundle.py
+          echo "REQUESTS_CA_BUNDLE=$PWD/ca-bundle.crt" >> "$GITHUB_ENV"
+          echo "SSL_CERT_FILE=$PWD/ca-bundle.crt" >> "$GITHUB_ENV"
+          echo "CURL_CA_BUNDLE=$PWD/ca-bundle.crt" >> "$GITHUB_ENV"
       - name: Run renewal script with retry
         id: renewal
         env:
