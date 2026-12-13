@@ -19,8 +19,6 @@ import smtplib
 from email.mime.text import MIMEText
 import hmac
 import struct
-import tempfile
-import certifi
 import ast
 import operator
 
@@ -95,29 +93,6 @@ RENEWAL_DATE_PATTERN = r"Contract extension possible from"
 # URL 常量
 EUSERV_ORIGIN = "https://support.euserv.com"
 EUSERV_BASE_URL = f"{EUSERV_ORIGIN}/index.iphp"
-
-# support.euserv.com 目前只发送叶子证书，未发送中间证书（YR2 / Root YR），
-# Python requests 无法拼出完整证书链（CERTIFICATE_VERIFY_FAILED）。
-# 将中间证书追加到 certifi 根证书库后一起验证；Euserv 日后补全链或更换
-# 签发者时，服务器发送的链仍可正常验证，不会冲突。
-EUSERV_INTERMEDIATES_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "certs", "euserv-intermediates.pem"
-)
-
-
-def _build_ca_bundle() -> str | bool:
-    """生成 certifi 根证书 + Euserv 中间证书的合并 CA bundle，失败时回退默认验证。"""
-    try:
-        with open(certifi.where(), "rb") as f:
-            bundle = f.read()
-        with open(EUSERV_INTERMEDIATES_PATH, "rb") as f:
-            bundle += b"\n" + f.read()
-        fd, path = tempfile.mkstemp(prefix="euserv-ca-", suffix=".pem")
-        with os.fdopen(fd, "wb") as f:
-            f.write(bundle)
-        return path
-    except OSError:
-        return True
 EUSERV_CAPTCHA_URL = f"{EUSERV_ORIGIN}/securimage_show.php"
 TRUECAPTCHA_API_URL = "https://api.apitruecaptcha.org/one/gettext"
 
@@ -500,7 +475,6 @@ class RenewalBot:
         """执行登录流程，包含重试逻辑。成功后设置 self.sess_id 和 self.session。"""
         headers = {"user-agent": USER_AGENT, "origin": EUSERV_ORIGIN}
         self.session = requests.Session()
-        self.session.verify = _build_ca_bundle()
 
         # 配置自动重试策略 (仅对连接错误和 5xx 状态码重试)
         retry_strategy = Retry(
