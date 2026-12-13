@@ -35,6 +35,17 @@ jobs:
           echo "REQUESTS_CA_BUNDLE=$PWD/ca-bundle.crt" >> "$GITHUB_ENV"
           echo "SSL_CERT_FILE=$PWD/ca-bundle.crt" >> "$GITHUB_ENV"
           echo "CURL_CA_BUNDLE=$PWD/ca-bundle.crt" >> "$GITHUB_ENV"
+      - name: Verify CA bundle env works standalone
+        run: |
+          source venv/bin/activate
+          python -c "
+          import os
+          import requests
+          print('bundle =', os.environ.get('REQUESTS_CA_BUNDLE'))
+          r = requests.get('https://support.euserv.com/index.iphp', timeout=25,
+                           headers={'user-agent': 'Mozilla/5.0 Chrome/131'})
+          print('HTTP', r.status_code, len(r.text), 'bytes')
+          "
       - name: Run renewal script with retry
         id: renewal
         env:
